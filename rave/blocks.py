@@ -425,22 +425,34 @@ class Encoder(nn.Module):
 
     def __init__(
         self,
-        data_size,
-        capacity,
-        latent_size,
-        ratios,
-        n_out,
-        sample_norm,
-        repeat_layers,
-        n_channels: int = 1,
-        recurrent_layer: Optional[Callable[[], nn.Module]] = None,
+        data_size, # número de canais do áudio de entrada (1 ou 2) ou None (1 canal)
+        capacity, # dimensão base (número de filtros iniciais)
+        latent_size, # número de canais latentes por quantizador/saída
+        ratios, #lista de fatores de downsampling (em ordem) - cada fator reduz a taxa de amostragem por esse valor
+        n_out, # número de saídas paralelas (quantizadores) por posição temporal
+        sample_norm, # se True, usa normalização por amostra (SampleNorm) em vez de BatchNorm
+        repeat_layers, # número de camadas convolucionais repetidas por bloco de downsampling
+        n_channels: int = 1, # número de canais do áudio de entrada (1 ou 2)
+        recurrent_layer: Optional[Callable[[], nn.Module]] = None, # camada recorrente opcional (ex: GRU) aplicada antes da camada final
         # retro-compatiblity
         spectrogram = None
     ):
         super().__init__()
-        data_size = data_size or n_channels
-        net = [cc.Conv1d(data_size * n_channels, capacity, 7, padding=cc.get_padding(7))]
+        data_size = data_size or n_channels # se data_size for None, usa n_channels
+        # camada convolucional inicial - parametros: in_channels = data_size * n_channels, out_channels = capacity, kernel_size = 7, padding = cc.get_padding(7)    
+        net = [cc.Conv1d(data_size * n_channels, capacity, 7, padding=cc.get_padding(7))] 
 
+        # monta o modelo:
+        """"
+        para cada fator de downsampling r em ratios:
+            - adiciona uma camada de normalização (SampleNorm ou BatchNorm)
+            - adiciona uma ativação LeakyReLU
+            - adiciona uma camada convolucional com stride=r para reduzir a taxa de amostragem
+            - repete repeat_layers vezes:
+                - adiciona uma camada de normalização
+                - adiciona uma ativação LeakyReLU
+                - adiciona uma camada convolucional com kernel_size=3 e stride=1
+        """
         for i, r in enumerate(ratios):
             in_dim = 2**i * capacity
             out_dim = 2**(i + 1) * capacity

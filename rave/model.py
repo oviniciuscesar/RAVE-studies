@@ -111,22 +111,26 @@ class BetaWarmupCallback(pl.Callback):
 
     def load_state_dict(self, state_dict):
         self.state.update(state_dict)
-
+ 
 
 @torch.fx.wrap
 def _pqmf_encode(pqmf, x: torch.Tensor):
-    batch_size = x.shape[:-2]
-    x_multiband = x.reshape(-1, 1, x.shape[-1])
-    x_multiband = pqmf(x_multiband)
-    x_multiband = x_multiband.reshape(*batch_size, -1, x_multiband.shape[-1])
+    batch_size = x.shape[:-2] # pega todas dimensões antes das duas últimas (canal e tempo)
+    x_multiband = x.reshape(-1, 1, x.shape[-1]) # reshape de x para [batch * n_channels, 1, time] tratando cada canal (mono) como um batch separado
+    x_multiband = pqmf(x_multiband) # aplica pqmf em x_multiband(batch * n_channels, 1, time] -> [batch * n_channels, n_bands, time']
+    x_multiband = x_multiband.reshape(*batch_size, -1, x_multiband.shape[-1]) # reshape de volta para o shape original do batch, mas com n_bands no lugar do canal: [*batch_size, n_bands*n_channels, time']
     return x_multiband
 
 
 @torch.fx.wrap
 def _pqmf_decode(pqmf, x: torch.Tensor, batch_size: Iterable[int], n_channels: int):
-    x = x.reshape(x.shape[0] * n_channels, -1, x.shape[-1])
-    x = pqmf.inverse(x)
-    x = x.reshape(*batch_size, n_channels, -1)
+    # x: [batch, n_band * n_channels, buffer_size'] saída do decoder
+    # batch_size: shape original do batch antes do flatten
+    # n_channels: número de canais do áudio original (1 ou 2)
+    # retorna: [*batch_size, n_channels, buffer_size]
+    x = x.reshape(x.shape[0] * n_channels, -1, x.shape[-1]) # reshape de x para [batch * n_channels, n_bands, time']
+    x = pqmf.inverse(x) # aplica pqmf inverso em x [batch * n_channels, n_bands, time'] -> [batch * n_channels, 1, time']
+    x = x.reshape(*batch_size, n_channels, -1) # reshape de volta para o shape original do batch: [*batch_size, n_channels, time]
     return x
 
 
@@ -166,7 +170,7 @@ class RAVE(pl.LightningModule):
     ):
         super().__init__()
         self.pqmf = pqmf(n_channels=n_channels)
-        self.spectrogram = None
+        self.spectrogram = None 
         if spectrogram is not None:
             self.spectrogram = spectrogram
         assert input_mode in ['pqmf', 'mel', 'raw']
@@ -240,8 +244,17 @@ class RAVE(pl.LightningModule):
         x = self.spectrogram(x)[..., :-1]
         x = torch.log1p(x).reshape(*batch_size, -1, x.shape[-1])
         return x
-        
+    
     def encode(self, x, return_mb: bool = False):
+        """
+        # ENCODE INPUT
+        # recebe o sinal bruto e retorna o latente z
+        # se return_mb=True, retorna também o sinal multibanda (codificado em pqmf)
+        # se input_mode="pqmf", o sinal bruto é codificado em pqmf
+        # se input_mode="mel", o sinal bruto é codificado em mel-spectrogram
+        # se input_mode="raw", o sinal bruto é usado diretamente
+        # retorna o latente z e opcionalmente o sinal multibanda
+        """
         x_enc = x
         if self.input_mode == "pqmf":
             x_enc = _pqmf_encode(self.pqmf, x_enc)
@@ -257,16 +270,30 @@ class RAVE(pl.LightningModule):
                 return z, x_multiband
         return z
 
+    
     def decode(self, z):
-        batch_size = z.shape[:-2]
+        """"
+        # DECODE LATENT
+        # recebe o latente z e retorna o sinal bruto reconstruído
+        # se output_mode="pqmf", o sinal multibanda é decodificado em pqmf
+        # se output_mode="raw", o sinal multibanda é usado diretamente
+        # retorna o sinal bruto reconstruído
+        """
+        batch_size = z.shape[:-2] # para reconstruir o shape original do batch: pega o shape do batch antes do flatten
         y = self.decoder(z)
         if self.output_mode == "pqmf":
             y = _pqmf_decode(self.pqmf, y, batch_size=batch_size, n_channels=self.n_channels)
         return y
 
+
     def forward(self, x):
+        """"
+        # INFERENCE
+        # recebe o sinal bruto e retorna o sinal bruto reconstruído
+        # usa encode e decode
+        """
         z = self.encode(x, return_mb=False)
-        z = self.encoder.reparametrize(z)[0]
+        z = self.encoder.reparametrize(z)[0] # se for variational, amostra o latente (reparamentrization trick = mean)
         return self.decode(z)
 
     def on_train_batch_end(self, outputs, batch, batch_idx) -> None:

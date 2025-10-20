@@ -64,7 +64,7 @@ class Prior(pl.LightningModule):
                 1,
                 groups=self.latent_size,
             ),
-        )
+        ) 
 
         self.n_channels = n_channels
         self.val_idx = 0

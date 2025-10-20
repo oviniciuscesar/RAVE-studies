@@ -3,6 +3,7 @@ import pdb
 import math
 import os
 import sys
+from typing import List, Optional
 
 logging.basicConfig(level=logging.INFO)
 logging.info("library loading")
@@ -573,7 +574,7 @@ def main(argv):
     z = scripted_rave.encode(x)
     x = scripted_rave.decode(z)
 
-    logging.info("save model")
+    logging.info("save torch.ts~ model")
     output = FLAGS.output or os.path.dirname(FLAGS.run)
     model_name = FLAGS.name or FLAGS.run.split(os.sep)[-4]
     if FLAGS.streaming:
@@ -600,4 +601,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    app.run(main)
+    app.run(main)   
